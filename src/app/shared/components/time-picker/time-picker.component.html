@@ -1,3 +1,5 @@
 <StackLayout>
-    <TimePickerField hint="hh:mm AM" class="time-picker" timeFormat="h:mm a" locale="en_US"></TimePickerField>
+    <TimePickerField hint="Select Time" class="time-picker" [locale]="systemLocale" [time]="internalDate"
+        (timeChange)="onTimeFieldChange($event)">
+    </TimePickerField>
 </StackLayout>

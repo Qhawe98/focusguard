@@ -9,6 +9,9 @@ import { registerElement } from "@nativescript/angular";
 import { CheckBox } from "@nativescript-community/ui-checkbox";
 import { TNSFontIconModule } from "nativescript-ngx-fonticon";
 
+import "./shared/services/schedule-alarm-receiver.android";
+import "./shared/services/app-blocker.service.android";
+
 registerElement("CheckBox", () => CheckBox);
 
 @NgModule({

@@ -6,10 +6,11 @@ import {
   OnInit,
 } from "@angular/core";
 import { ModalDialogParams } from "@nativescript/angular";
-import { Utils, ImageSource, Device } from "@nativescript/core";
+import { Utils, ImageSource, Device, Dialogs } from "@nativescript/core";
 import { CommonModule } from "@angular/common";
 import { ApplicationSettings } from "@nativescript/core";
 import { AppBlockerService } from "../shared/services/app-blocker.service.android";
+import { AppStateManager } from "../shared/services/app-state.service";
 
 interface AppItem {
   name: string;
@@ -145,33 +146,74 @@ export class FocusModalComponent implements OnInit {
     this.params.closeCallback({ action: "cancel" });
   }
 
-  private checkUsagePermission() {
+  private checkUsagePermission(): boolean {
     const context = Utils.android.getApplicationContext();
     const appOps = context.getSystemService(
       android.content.Context.APP_OPS_SERVICE,
     ) as android.app.AppOpsManager;
-    const mode = appOps.checkOpNoThrow(
-      "android:get_usage_stats",
-      android.os.Process.myUid(),
-      context.getPackageName(),
-    );
+
+    let mode: number;
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+      mode = appOps.unsafeCheckOpNoThrow(
+        "android:get_usage_stats",
+        android.os.Process.myUid(),
+        context.getPackageName(),
+      );
+    } else {
+      mode = appOps.checkOpNoThrow(
+        "android:get_usage_stats",
+        android.os.Process.myUid(),
+        context.getPackageName(),
+      );
+    }
 
     if (mode !== android.app.AppOpsManager.MODE_ALLOWED) {
-      console.log("Permission NOT granted. Opening settings...");
-      const intent = new android.content.Intent(
-        android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS,
+      console.log("Usage Stats permission NOT granted. Prompting user...");
+
+      this.showPermissionDialog(
+        "Usage Stats Permission Required",
+        "We need access to your usage stats to track application time and optimize performance. Please enable it in the next screen.",
+        "Cancel",
+        "Go to Settings",
+        () => {
+          const intent = new android.content.Intent(
+            android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS,
+          );
+          intent.setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+          context.startActivity(intent);
+        },
       );
-      intent.setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-      context.startActivity(intent);
+
       return false;
     }
+
     return true;
   }
 
   private serviceRunning = false;
 
+  private showPermissionDialog(
+    title: string,
+    message: string,
+    cancelButtonText: string,
+    okButtonText: string,
+    onConfirm: () => void,
+  ) {
+    Dialogs.confirm({
+      title: title,
+      message: message,
+      cancelButtonText: cancelButtonText,
+      okButtonText: okButtonText,
+    }).then((result: boolean) => {
+      if (result) {
+        onConfirm();
+      }
+    });
+  }
+
   onStart() {
     if (this.serviceRunning) return;
+
     if (!this.checkUsagePermission() || !this.checkOverlayPermission()) return;
 
     const selectedPackages: string[] = this.categories
@@ -184,7 +226,6 @@ export class FocusModalComponent implements OnInit {
       return;
     }
 
-    // 1. Save data so the Service can read it
     ApplicationSettings.setString(
       "blockedApps",
       JSON.stringify(selectedPackages),
@@ -195,7 +236,6 @@ export class FocusModalComponent implements OnInit {
     );
 
     const context = Utils.android.getApplicationContext();
-
     const intent = new android.content.Intent(
       context,
       (AppBlockerService as any).class,
@@ -207,22 +247,34 @@ export class FocusModalComponent implements OnInit {
       context.startService(intent);
     }
 
+    AppStateManager.getInstance().isServiceRunning = true;
+
     this.serviceRunning = true;
     this.params.closeCallback({ action: "started" });
   }
 
-  private checkOverlayPermission() {
+  private checkOverlayPermission(): boolean {
     const context = Utils.android.getApplicationContext();
-    // Settings.canDrawOverlays is available on API 23+
+
     if (android.os.Build.VERSION.SDK_INT >= 23) {
       if (!android.provider.Settings.canDrawOverlays(context)) {
-        console.log("Overlay permission NOT granted. Opening settings...");
-        const intent = new android.content.Intent(
-          android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-          android.net.Uri.parse("package:" + context.getPackageName()),
+        console.log("Overlay permission NOT granted. Prompting user...");
+
+        this.showPermissionDialog(
+          "Overlay Permission Required",
+          "We need permission to draw over other apps to display important real-time alerts. Please enable it in the next screen.",
+          "Cancel",
+          "Go to Settings",
+          () => {
+            const intent = new android.content.Intent(
+              android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+              android.net.Uri.parse("package:" + context.getPackageName()),
+            );
+            intent.setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+          },
         );
-        intent.setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
+
         return false;
       }
     }

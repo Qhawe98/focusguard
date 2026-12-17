@@ -1,10 +1,10 @@
 /* schedule-modal.component.css */
 :host {
-    background-color: transparent;
+  background-color: transparent;
 }
 
 .schedule-modal {
-  background-color: #0A192F;
+  background-color: #0a192f;
   border-radius: 25;
   color: white;
   vertical-align: center;
@@ -57,7 +57,7 @@
 }
 
 .time-value {
-  color: #CCD6F6;
+  color: #ccd6f6;
   font-size: 12;
   font-weight: bold;
   margin-top: -5;
@@ -109,6 +109,13 @@
   border-radius: 12;
   font-weight: bold;
   height: 40;
+}
+
+/* Add this block directly underneath */
+.btn-disabled {
+  background-color: #2e2e3e !important;
+  color: #64748b !important;
+  font-weight: normal;
 }
 
 .btn-cancel {

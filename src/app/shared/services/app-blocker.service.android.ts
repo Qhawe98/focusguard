@@ -1,10 +1,13 @@
-import { Application, ApplicationSettings, Utils } from "@nativescript/core";
+import { ApplicationSettings, Utils } from "@nativescript/core";
 import { AppStateManager } from "./app-state.service";
 
 @NativeClass()
-@JavaProxy("com.tns.AppBlockerService")
+@JavaProxy("org.nativescript.FocusGuardApp.AppBlockerService") // ✅ Match manifest
 export class AppBlockerService extends android.app.Service {
-  private timerId: any = null;
+  private handler: android.os.Handler | null = null;
+  private runnable: java.lang.Runnable | null = null;
+  private isRunning: boolean = false;
+
   constructor() {
     super();
     return global.__native(this);
@@ -15,10 +18,31 @@ export class AppBlockerService extends android.app.Service {
     flags: number,
     startId: number,
   ): number {
+    const isScheduled = intent?.getBooleanExtra("is_scheduled_run", false);
+    if (isScheduled) {
+      const profileId = intent?.getStringExtra("profile_id");
+      if (profileId) {
+        const savedRaw = ApplicationSettings.getString("savedSchedules", "[]");
+        const schedules: any[] = JSON.parse(savedRaw);
+        const profile = schedules.find((s: any) => s.id === profileId);
+
+        if (profile) {
+          ApplicationSettings.setString(
+            "blockedApps",
+            JSON.stringify(profile.blockedApps),
+          );
+          ApplicationSettings.setNumber("endTime", profile.endTimeMs);
+          console.log(`Loaded schedule profile: ${profileId} ✅`);
+        } else {
+          console.error("Profile not found:", profileId);
+          this.stopSelf();
+          return android.app.Service.START_NOT_STICKY;
+        }
+      }
+    }
+
     this.setupForegroundService();
-
     this.startMonitoring();
-
     return android.app.Service.START_STICKY;
   }
 
@@ -54,7 +78,8 @@ export class AppBlockerService extends android.app.Service {
   }
 
   private startMonitoring() {
-    this.cleanupTimers(); 
+    if (this.isRunning) return;
+    this.isRunning = true;
 
     const context = Utils.android.getApplicationContext();
     const myPackageName = context.getPackageName();
@@ -63,66 +88,78 @@ export class AppBlockerService extends android.app.Service {
     );
     const state = AppStateManager.getInstance();
 
+    ApplicationSettings.setBoolean("isServiceRunning", true);
     state.isServiceRunning = true;
 
-    // Save to the SHARED state so the Home Page can kill it too
-    state.activeTimerId = global.setInterval(() => {
-      const endTime = ApplicationSettings.getNumber("endTime", 0);
-      const now = Date.now();
-      const remaining = endTime - now;
+    // ✅ Use native Handler instead of setInterval — survives backgrounding
+    this.handler = new android.os.Handler(android.os.Looper.getMainLooper());
 
-      // 1. Check if time is up
-      if (remaining <= 0) {
-        console.log("Time up! Stopping service...");
-        this.stopBlocker();
-        return;
-      }
+    const self = this;
 
-      // 2. Update UI Timer
-      const mins = Math.floor(remaining / 60000);
-      const secs = Math.floor((remaining % 60000) / 1000);
-      state.timeLeft = `${mins}:${secs < 10 ? "0" : ""}${secs}`;
+    this.runnable = new java.lang.Runnable({
+      run() {
+        if (!self.isRunning) return;
 
-      console.log("Monitoring foreground apps...");
+        const endTime = ApplicationSettings.getNumber("endTime", 0);
+        const now = Date.now();
+        const remaining = endTime - now;
 
-      // 3. App Blocking Logic
-      const blockedAppsJson = ApplicationSettings.getString(
-        "blockedApps",
-        "[]",
-      );
-      const packages = JSON.parse(blockedAppsJson);
+        if (remaining <= 0) {
+          console.log("Time up! Stopping service...");
+          self.stopBlocker();
+          return;
+        }
 
-      const stats = usageStatsManager.queryUsageStats(
-        android.app.usage.UsageStatsManager.INTERVAL_DAILY,
-        now - 2000,
-        now,
-      );
+        const mins = Math.floor(remaining / 60000);
+        const secs = Math.floor((remaining % 60000) / 1000);
+        state.timeLeft = `${mins}:${secs < 10 ? "0" : ""}${secs}`;
 
-      if (stats && stats.size() > 0) {
-        let topApp = stats.get(0);
-        for (let i = 0; i < stats.size(); i++) {
-          if (stats.get(i).getLastTimeUsed() > topApp.getLastTimeUsed()) {
-            topApp = stats.get(i);
+        const blockedAppsJson = ApplicationSettings.getString(
+          "blockedApps",
+          "[]",
+        );
+        const packages: string[] = JSON.parse(blockedAppsJson);
+
+        // Query last 3 seconds of events for foreground app
+        const usageEvents = usageStatsManager.queryEvents(now - 3000, now);
+        const event = new android.app.usage.UsageEvents.Event();
+        let currentPackage: string | null = null;
+
+        while (usageEvents.hasNextEvent()) {
+          usageEvents.getNextEvent(event);
+          if (
+            event.getEventType() ===
+            android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND
+          ) {
+            currentPackage = event.getPackageName();
           }
         }
 
-        const currentPackage = topApp.getPackageName();
-        const isBlocked = packages.includes(currentPackage);
-        const isNotMe = currentPackage !== myPackageName;
-        const isNotSystem =
-          !currentPackage.includes("launcher") &&
-          !currentPackage.includes("systemui");
+        if (currentPackage) {
+          const isBlocked = packages.includes(currentPackage);
+          const isNotMe = currentPackage !== myPackageName;
+          const isNotSystem =
+            !currentPackage.includes("launcher") &&
+            !currentPackage.includes("systemui");
 
-        if (isBlocked && isNotMe && isNotSystem) {
-          this.redirectToFocusScreen(context);
+          console.log(`Foreground: ${currentPackage} | Blocked: ${isBlocked}`);
+
+          if (isBlocked && isNotMe && isNotSystem) {
+            self.redirectToFocusScreen(context);
+          }
         }
-      }
-    }, 1000);
+
+        // ✅ Schedule next tick via native Handler
+        self.handler?.postDelayed(self.runnable!, 1000);
+      },
+    });
+
+    this.handler.post(this.runnable);
   }
 
   public stopBlocker() {
-    console.log("Internal stopBlocker called (likely timer finished)...");
-    this.cleanupAndStop();
+    this.isRunning = false;
+    this.cleanup();
     this.stopSelf();
   }
 
@@ -139,30 +176,25 @@ export class AppBlockerService extends android.app.Service {
     }
   }
 
-  private cleanupTimers() {
-    if (this.timerId) {
-      global.clearInterval(this.timerId);
-      this.timerId = null;
-    }
-  }
-
-  private cleanupAndStop() {
-    if (this.timerId) {
-      global.clearInterval(this.timerId);
-      this.timerId = null;
-      console.log("TIMERS CLEARED ✅");
+  private cleanup() {
+    if (this.handler && this.runnable) {
+      this.handler.removeCallbacks(this.runnable);
+      this.runnable = null;
+      this.handler = null;
     }
     const state = AppStateManager.getInstance();
+    ApplicationSettings.setBoolean("isServiceRunning", false);
     state.isServiceRunning = false;
     state.timeLeft = "00:00";
+    state.activeTimerId = null;
     this.stopForeground(true);
+    console.log("Service cleaned up ✅");
   }
 
   onDestroy() {
-    console.log(
-      "AppBlockerService destroying (User stopped or system killed)...",
-    );
-    this.cleanupAndStop();
+    console.log("AppBlockerService destroyed");
+    this.isRunning = false;
+    this.cleanup();
     super.onDestroy();
   }
 

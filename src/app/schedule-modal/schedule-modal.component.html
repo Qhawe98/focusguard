@@ -12,7 +12,10 @@
                 <Label col="0" text="&#xf017;" class="fas time-icon"></Label>
                 <StackLayout col="2">
                     <Label text="Start Time" class="time-label"></Label>
-                    <ns-time-picker-modal class="time-value"></ns-time-picker-modal>
+                    <ns-time-picker-modal class="time-value" [timeValue]="scheduleData?.startTime"
+                        (timeChanged)="onStartTimeChange($event)">
+                    </ns-time-picker-modal>
+
                 </StackLayout>
             </GridLayout>
 
@@ -20,7 +23,9 @@
                 <Label col="0" text="&#xf017;" class="fas time-icon"></Label>
                 <StackLayout col="2">
                     <Label text="End Time" class="time-label"></Label>
-                    <ns-time-picker-modal class="time-value"></ns-time-picker-modal>
+                    <ns-time-picker-modal class="time-value" [timeValue]="scheduleData?.endTime"
+                        (timeChanged)="onEndTimeChange($event)">
+                    </ns-time-picker-modal>
                 </StackLayout>
             </GridLayout>
         </GridLayout>
@@ -41,7 +46,7 @@
 
         <GridLayout columns="*, auto" class="m-t-15">
             <Label col="0" text="Repeat Weekly" class="text-white font-semibold"></Label>
-            <Switch col="1" [(ngModel)]="isWeekly" class="app-switch"></Switch>
+            <Switch col="1" [checked]="isWeekly" (checkedChange)="onWeeklyChange($event)" class="app-switch"></Switch>
         </GridLayout>
     </StackLayout>
 
@@ -57,11 +62,9 @@
                         <Label [text]="cat.title" class="category-title"></Label>
                     </StackLayout>
 
-                    <!-- LOADING SPINNER -->
                     <ActivityIndicator col="1" [busy]="cat.loading" *ngIf="cat.loading" width="20" height="20"
                         class="m-r-10"></ActivityIndicator>
 
-                    <!-- APP COUNT (Hidden while loading) -->
                     <Label col="1" *ngIf="!cat.loading" [text]="cat.apps.length === 0 ? '' : cat.apps.length + ' apps'"
                         class="cat-count"></Label>
 
@@ -71,7 +74,7 @@
                 </GridLayout>
 
 
-                <StackLayout *ngIf="cat.expanded" class="app-panel">
+                <StackLayout [visibility]="cat.expanded ? 'visible' : 'collapse'" class="app-panel">
                     <GridLayout columns="auto, *, auto" *ngFor="let app of cat.apps" class="app-row-item">
                         <Image [src]="app.icon" col="0" width="27" height="27" class="app-icon"></Image>
                         <Label [text]="app.name" col="1" class="app-name-text"></Label>
@@ -81,13 +84,16 @@
                     </GridLayout>
                 </StackLayout>
 
+
             </StackLayout>
         </StackLayout>
     </ScrollView>
 
     <GridLayout row="4" columns="auto,*, auto" class="footer">
         <Button text="Cancel" col="0" (tap)="onClose()" class="btn-cancel"></Button>
-        <Button text="Schedule" col="2" (tap)="onSchedule()" class="btn-schedule"></Button>
+        <Button text="Schedule" col="2" (tap)="onSchedule()" [isEnabled]="isFormValid"
+            [class.btn-schedule]="isFormValid" [class.btn-disabled]="!isFormValid">
+        </Button>
     </GridLayout>
 
 </GridLayout>
